@@ -1,0 +1,244 @@
+-- E-COMMERCE STORE DATABASE SCHEMA (MySQL)
+-- File: ecommerce_store_schema.sql
+-- Purpose: Full-featured relational schema with constraints and relationships
+
+CREATE DATABASE IF NOT EXISTS ecommerce_store
+  DEFAULT CHARACTER SET = utf8mb4
+  DEFAULT COLLATE = utf8mb4_unicode_ci;
+
+USE ecommerce_store;
+
+-- -----------------------------------------------------
+-- TABLE: users
+-- stores customer / account information
+-- -----------------------------------------------------
+CREATE TABLE users (
+  user_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  email VARCHAR(255) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (user_id),
+  UNIQUE KEY uq_users_email (email)
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: user_profiles (One-to-One with users)
+-- additional profile information kept in separate table
+-- -----------------------------------------------------
+CREATE TABLE user_profiles (
+  user_id INT UNSIGNED NOT NULL,
+  first_name VARCHAR(100) NULL,
+  last_name VARCHAR(100) NULL,
+  phone VARCHAR(30) NULL,
+  language VARCHAR(10) DEFAULT 'en',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id),
+  CONSTRAINT fk_user_profiles_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: addresses (One-to-Many: user -> addresses)
+-- users can have multiple shipping/billing addresses
+-- -----------------------------------------------------
+CREATE TABLE addresses (
+  address_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id INT UNSIGNED NOT NULL,
+  label VARCHAR(50) DEFAULT 'home', -- e.g., home, office
+  street VARCHAR(255) NOT NULL,
+  city VARCHAR(100) NOT NULL,
+  state VARCHAR(100) NULL,
+  postal_code VARCHAR(20) NULL,
+  country VARCHAR(100) NOT NULL,
+  is_default TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (address_id),
+  INDEX idx_addresses_user (user_id),
+  CONSTRAINT fk_addresses_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: categories
+-- product categories (hierarchical via parent_id optional)
+-- -----------------------------------------------------
+CREATE TABLE categories (
+  category_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(150) NOT NULL,
+  slug VARCHAR(160) NOT NULL,
+  description TEXT NULL,
+  parent_id INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (category_id),
+  UNIQUE KEY uq_categories_slug (slug),
+  CONSTRAINT fk_categories_parent FOREIGN KEY (parent_id) REFERENCES categories (category_id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: products
+-- core product catalog
+-- -----------------------------------------------------
+CREATE TABLE products (
+  product_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  sku VARCHAR(64) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  description TEXT NULL,
+  price DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  stock INT NOT NULL DEFAULT 0,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (product_id),
+  UNIQUE KEY uq_products_sku (sku)
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: product_images
+-- One-to-Many: product -> images
+-- -----------------------------------------------------
+CREATE TABLE product_images (
+  image_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  product_id INT UNSIGNED NOT NULL,
+  url VARCHAR(500) NOT NULL,
+  alt_text VARCHAR(255) NULL,
+  display_order INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (image_id),
+  INDEX idx_product_images_product (product_id),
+  CONSTRAINT fk_product_images_product FOREIGN KEY (product_id) REFERENCES products (product_id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: product_categories (Many-to-Many)
+-- links products and categories
+-- -----------------------------------------------------
+CREATE TABLE product_categories (
+  product_id INT UNSIGNED NOT NULL,
+  category_id INT UNSIGNED NOT NULL,
+  PRIMARY KEY (product_id, category_id),
+  INDEX idx_pc_category (category_id),
+  CONSTRAINT fk_pc_product FOREIGN KEY (product_id) REFERENCES products (product_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_pc_category FOREIGN KEY (category_id) REFERENCES categories (category_id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: orders
+-- order header (One-to-Many: user -> orders)
+-- -----------------------------------------------------
+CREATE TABLE orders (
+  order_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id INT UNSIGNED NOT NULL,
+  order_number VARCHAR(50) NOT NULL,
+  status VARCHAR(50) NOT NULL DEFAULT 'pending',
+  total_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  shipping_address_id INT UNSIGNED NULL,
+  billing_address_id INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (order_id),
+  UNIQUE KEY uq_orders_ordernumber (order_number),
+  INDEX idx_orders_user (user_id),
+  CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_orders_shipping_address FOREIGN KEY (shipping_address_id) REFERENCES addresses (address_id) ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT fk_orders_billing_address FOREIGN KEY (billing_address_id) REFERENCES addresses (address_id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: order_items
+-- order line items (Many items per order)
+-- -----------------------------------------------------
+CREATE TABLE order_items (
+  order_item_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  order_id BIGINT UNSIGNED NOT NULL,
+  product_id INT UNSIGNED NOT NULL,
+  sku VARCHAR(64) NOT NULL,
+  product_name VARCHAR(255) NOT NULL,
+  unit_price DECIMAL(10,2) NOT NULL,
+  quantity INT NOT NULL DEFAULT 1,
+  line_total DECIMAL(12,2) NOT NULL,
+  PRIMARY KEY (order_item_id),
+  INDEX idx_order_items_order (order_id),
+  INDEX idx_order_items_product (product_id),
+  CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders (order_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_order_items_product FOREIGN KEY (product_id) REFERENCES products (product_id) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: payments
+-- payment records for orders (One-to-One or One-to-Many depending on business rules)
+-- -----------------------------------------------------
+CREATE TABLE payments (
+  payment_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  order_id BIGINT UNSIGNED NOT NULL,
+  paid_amount DECIMAL(12,2) NOT NULL,
+  payment_method VARCHAR(50) NOT NULL,
+  provider_reference VARCHAR(255) NULL,
+  status VARCHAR(50) NOT NULL DEFAULT 'completed',
+  paid_at DATETIME NULL,
+  PRIMARY KEY (payment_id),
+  UNIQUE KEY uq_payments_provider_ref (provider_reference),
+  INDEX idx_payments_order (order_id),
+  CONSTRAINT fk_payments_order FOREIGN KEY (order_id) REFERENCES orders (order_id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: reviews
+-- customers can review products (One-to-Many)
+-- -----------------------------------------------------
+CREATE TABLE reviews (
+  review_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  product_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NULL,
+  rating TINYINT UNSIGNED NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  title VARCHAR(255) NULL,
+  body TEXT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (review_id),
+  INDEX idx_reviews_product (product_id),
+  CONSTRAINT fk_reviews_product FOREIGN KEY (product_id) REFERENCES products (product_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_reviews_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- TABLE: carts (simple shopping cart)
+-- -----------------------------------------------------
+CREATE TABLE carts (
+  cart_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (cart_id),
+  INDEX idx_carts_user (user_id),
+  CONSTRAINT fk_carts_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE cart_items (
+  cart_item_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  cart_id BIGINT UNSIGNED NOT NULL,
+  product_id INT UNSIGNED NOT NULL,
+  quantity INT NOT NULL DEFAULT 1,
+  added_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (cart_item_id),
+  INDEX idx_cart_items_cart (cart_id),
+  INDEX idx_cart_items_product (product_id),
+  CONSTRAINT fk_cart_items_cart FOREIGN KEY (cart_id) REFERENCES carts (cart_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_cart_items_product FOREIGN KEY (product_id) REFERENCES products (product_id) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- -----------------------------------------------------
+-- SAMPLE VIEWS and INDEXES (optional but useful)
+-- -----------------------------------------------------
+-- fast lookup for product search by name
+CREATE INDEX idx_products_name ON products (name(100));
+
+-- view: order summary
+DROP VIEW IF EXISTS v_order_summary;
+CREATE VIEW v_order_summary AS
+SELECT o.order_id, o.order_number, o.user_id, o.status, o.total_amount, o.created_at,
+       COUNT(oi.order_item_id) AS items_count
+FROM orders o
+LEFT JOIN order_items oi ON oi.order_id = o.order_id
+GROUP BY o.order_id;
+
+-- -----------------------------------------------------
+-- END OF SCHEMA
+-- Notes:
+-- * Use transactions when inserting/updating related tables (orders + items + payments)
+-- * Adjust ON DELETE behavior to match your business rules (RESTRICT, CASCADE, SET NULL)
+-- * Consider additional audit tables and partitioning for very large datasets
+-- -----------------------------------------------------
